@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PublicHomeData, PublicProject, PublicProjectIndex, TimelineItem, SiteSettings } from "@hp/shared";
 
-import { api } from "./api";
+import { api, isStaticMode } from "./api";
+import { staticHome, staticTimeline } from "../data/staticPortfolio";
 
 type PublicSettings = Pick<SiteSettings, "chatEnabled" | "contactEnabled" | "maintenanceMode" | "analyticsEnabled">;
 
@@ -47,6 +48,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const timelineRequestRef = useRef<Promise<void> | null>(null);
 
   const refresh = useCallback(async () => {
+    // Static deployment: no API server exists, so resolve the homepage from
+    // the bundled dataset with zero network traffic.
+    if (isStaticMode) {
+      homeControllerRef.current?.abort();
+      setHome(staticHome);
+      setError(null);
+      setLoaded(true);
+      return;
+    }
     homeControllerRef.current?.abort();
     const controller = new AbortController();
     homeControllerRef.current = controller;
@@ -63,6 +73,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadTimeline = useCallback((): Promise<void> => {
+    if (isStaticMode) {
+      setTimeline(staticTimeline);
+      setTimelineLoaded(true);
+      setTimelineError(null);
+      return Promise.resolve();
+    }
     if (timelineLoaded) return Promise.resolve();
     if (timelineRequestRef.current) return timelineRequestRef.current;
     const controller = new AbortController();

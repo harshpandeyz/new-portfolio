@@ -4,7 +4,36 @@ import type {
   MessageReply, MessageStatus, AiProvider,
 } from "@hp/shared";
 
+import {
+  staticCertificates,
+  staticEducation,
+  staticHome,
+  staticProfile,
+  staticProjects,
+  staticSkills,
+  staticTimeline,
+} from "../data/staticPortfolio";
+
 export type { MessageReply };
+
+/**
+ * Static frontend mode for deployments without a backend (Netlify-only).
+ *
+ * Set VITE_STATIC_MODE=true at build time to serve the portfolio entirely
+ * from apps/web/src/data/staticPortfolio.ts (verified seed data). Unset it
+ * (or set false) and rebuild to restore live API behavior. No backend code
+ * is touched by this flag — it only changes which data source the web app
+ * reads from.
+ */
+export const isStaticMode = import.meta.env.VITE_STATIC_MODE === "true";
+
+function staticUnavailable(feature: string): ApiError {
+  return new ApiError(
+    503,
+    "STATIC_MODE",
+    `${feature} is unavailable in this static frontend deployment. The backend is not hosted right now.`,
+  );
+}
 
 // Keep same-origin as the default, while allowing the static site and API to
 // live on separate production origins without changing the API surface.
@@ -78,6 +107,11 @@ export interface RequestInitWithJson extends RequestInit {
 }
 
 async function request<T>(path: string, init?: RequestInitWithJson): Promise<T> {
+  // Static deployments have no API server: fail fast with a clear error
+  // instead of issuing same-origin /api/* requests that would hit the SPA
+  // fallback. Public reads never reach this function in static mode — they
+  // return local data below. analytics track() short-circuits separately.
+  if (isStaticMode) throw staticUnavailable(`API ${path}`);
   const { json, timeout = DEFAULT_TIMEOUT, signal: callerSignal, ...rest } = init ?? {};
   const method = (rest.method ?? "GET").toUpperCase();
   const mutating = method !== "GET" && method !== "HEAD";
@@ -137,6 +171,7 @@ async function request<T>(path: string, init?: RequestInitWithJson): Promise<T> 
 }
 
 function uploadMediaRequest(path: string, file: File, onProgress?: (pct: number) => void): Promise<MediaAsset> {
+  if (isStaticMode) return Promise.reject(staticUnavailable("Media uploads"));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const form = new FormData();
@@ -170,47 +205,131 @@ function queryString(params: Record<string, string | undefined>): string {
 
 export const api = {
   // public
+  //
+  // In static mode every public read resolves from the bundled dataset, so
+  // the homepage, archives and case pages render with zero network requests.
+  // Writes and backend-only reads (chat, contact, stats, github) reject with
+  // a 503 STATIC_MODE error; call sites either hide those surfaces behind
+  // publicSettings flags or catch and show a graceful fallback.
   publicHome: async (signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) throw new ApiError(0, "ABORTED", "Request was cancelled.");
+      analyticsEnabled = false;
+      return staticHome;
+    }
     const home = await request<PublicHomeData>("/api/public/home", { signal });
     analyticsEnabled = home.publicSettings.analyticsEnabled;
     return home;
   },
-  profile: (signal?: AbortSignal) =>
-    request<{ profile: Profile | null }>("/api/profile", { signal }),
-  projects: (params?: { tier?: string; featured?: boolean }, signal?: AbortSignal) =>
-    request<{ projects: PublicProject[] }>(
+  profile: (signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      return Promise.resolve({ profile: staticProfile });
+    }
+    return request<{ profile: Profile | null }>("/api/profile", { signal });
+  },
+  projects: (params?: { tier?: string; featured?: boolean }, signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      let list = [...staticProjects];
+      if (params?.tier) list = list.filter((p) => p.tier === params.tier);
+      if (params?.featured !== undefined) list = list.filter((p) => p.featured === params.featured);
+      return Promise.resolve({ projects: list as PublicProject[] });
+    }
+    return request<{ projects: PublicProject[] }>(
       `/api/projects${queryString({ tier: params?.tier, featured: params?.featured === undefined ? undefined : String(params.featured) })}`,
       { signal },
-    ),
-  project: (slug: string, signal?: AbortSignal) =>
-    request<{ project: PublicProject }>(`/api/projects/${slug}`, { signal }),
-  certificates: (params?: { category?: string; search?: string; year?: string; page?: number }, signal?: AbortSignal) =>
-    request<{ certificates: Certificate[]; total: number; page: number; pageSize: number }>(
+    );
+  },
+  project: (slug: string, signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      const found = staticProjects.find((p) => p.slug === slug);
+      if (!found) return Promise.reject(new ApiError(404, "NOT_FOUND", "Project not found."));
+      return Promise.resolve({ project: found as PublicProject });
+    }
+    return request<{ project: PublicProject }>(`/api/projects/${slug}`, { signal });
+  },
+  certificates: (params?: { category?: string; search?: string; year?: string; page?: number }, signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      const pageSize = 24;
+      const search = (params?.search ?? "").trim().toLowerCase();
+      let list = [...staticCertificates];
+      if (params?.category && params.category !== "ALL") list = list.filter((c) => c.category === params.category);
+      if (params?.year) list = list.filter((c) => (c.issuedOn ?? "").startsWith(params.year!));
+      if (search) {
+        list = list.filter((c) =>
+          [c.title, c.issuer].some((field) => field.toLowerCase().includes(search)),
+        );
+      }
+      list.sort((a, b) => Number(b.featured) - Number(a.featured) || a.order - b.order);
+      const total = list.length;
+      const page = Math.max(1, params?.page ?? 1);
+      const slice = list.slice((page - 1) * pageSize, page * pageSize);
+      return Promise.resolve({ certificates: slice as Certificate[], total, page, pageSize });
+    }
+    return request<{ certificates: Certificate[]; total: number; page: number; pageSize: number }>(
       `/api/certificates${queryString({ category: params?.category, search: params?.search, year: params?.year, page: params?.page === undefined ? undefined : String(params.page) })}`,
       { signal },
-    ),
-  skills: (signal?: AbortSignal) =>
-    request<{ skills: Skill[] }>("/api/skills", { signal }),
-  education: (signal?: AbortSignal) =>
-    request<{ items: Education[] }>("/api/education", { signal }),
-  timeline: (signal?: AbortSignal) =>
-    request<{ items: TimelineItem[] }>("/api/timeline", { signal }),
-  publicSettings: (signal?: AbortSignal) =>
-    request<{ settings: Pick<SiteSettings, "chatEnabled" | "contactEnabled" | "maintenanceMode"> }>("/api/settings/public", { signal }),
-  stats: (signal?: AbortSignal) =>
-    request<SystemStats>("/api/stats", { signal }),
-  chat: (message: string, signal?: AbortSignal) =>
-    request<ChatReply>("/api/chat", { method: "POST", json: { message }, signal, timeout: CHAT_TIMEOUT }),
-  chatSuggestions: (signal?: AbortSignal) =>
-    request<{ suggestions: string[] }>("/api/chat/suggestions", { signal }),
-  github: (signal?: AbortSignal) =>
-    request<GithubOverview & { error?: string }>("/api/github/overview", { signal }),
-  track: (type: AnalyticsEventType, ref?: string) =>
-    analyticsEnabled === false
+    );
+  },
+  skills: (signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      return Promise.resolve({ skills: staticSkills });
+    }
+    return request<{ skills: Skill[] }>("/api/skills", { signal });
+  },
+  education: (signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      return Promise.resolve({ items: staticEducation });
+    }
+    return request<{ items: Education[] }>("/api/education", { signal });
+  },
+  timeline: (signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      return Promise.resolve({ items: staticTimeline });
+    }
+    return request<{ items: TimelineItem[] }>("/api/timeline", { signal });
+  },
+  publicSettings: (signal?: AbortSignal) => {
+    if (isStaticMode) {
+      if (signal?.aborted) return Promise.reject(new ApiError(0, "ABORTED", "Request was cancelled."));
+      return Promise.resolve({ settings: staticHome.publicSettings });
+    }
+    return request<{ settings: Pick<SiteSettings, "chatEnabled" | "contactEnabled" | "maintenanceMode"> }>("/api/settings/public", { signal });
+  },
+  stats: (signal?: AbortSignal) => {
+    if (isStaticMode) return Promise.reject(staticUnavailable("Site statistics"));
+    return request<SystemStats>("/api/stats", { signal });
+  },
+  chat: (message: string, signal?: AbortSignal) => {
+    if (isStaticMode) return Promise.reject(staticUnavailable("AI assistant"));
+    return request<ChatReply>("/api/chat", { method: "POST", json: { message }, signal, timeout: CHAT_TIMEOUT });
+  },
+  chatSuggestions: (signal?: AbortSignal) => {
+    if (isStaticMode) return Promise.reject(staticUnavailable("Chat suggestions"));
+    return request<{ suggestions: string[] }>("/api/chat/suggestions", { signal });
+  },
+  github: (signal?: AbortSignal) => {
+    if (isStaticMode) return Promise.reject(staticUnavailable("GitHub overview"));
+    return request<GithubOverview & { error?: string }>("/api/github/overview", { signal });
+  },
+  track: (type: AnalyticsEventType, ref?: string) => {
+    // Static deployments ship with analytics disabled: resolve locally with
+    // no network traffic. Live mode keeps the existing enabled-flag gate.
+    if (isStaticMode) return Promise.resolve(undefined);
+    return analyticsEnabled === false
       ? Promise.resolve(undefined)
-      : request("/api/events", { method: "POST", json: { type, ref }, timeout: 5_000 }).catch(() => undefined),
-  contact: (input: { name: string; email: string; subject?: string; message: string; company?: string }) =>
-    request<{ ok: boolean; notificationAvailable?: boolean }>("/api/contact", { method: "POST", json: input }),
+      : request("/api/events", { method: "POST", json: { type, ref }, timeout: 5_000 }).catch(() => undefined);
+  },
+  contact: (input: { name: string; email: string; subject?: string; message: string; company?: string }) => {
+    if (isStaticMode) return Promise.reject(staticUnavailable("Contact form"));
+    return request<{ ok: boolean; notificationAvailable?: boolean }>("/api/contact", { method: "POST", json: input });
+  },
 
   // auth (password step may return 202 + challenge when 2FA is enabled)
   login: (email: string, password: string) =>

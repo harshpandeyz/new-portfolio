@@ -2,6 +2,8 @@ import { ContactChannels } from "./ContactChannels";
 import { ContactForm } from "./ContactForm";
 import { IconArrowRight } from "../../components/ui/icons";
 import { useData } from "../../lib/data";
+import { isStaticMode } from "../../lib/api";
+import { PROFILE } from "../../app/constants";
 import { scrollBehavior } from "../../lib/motion";
 
 export interface ContactProps {
@@ -45,7 +47,15 @@ export function Contact({ onViewResume }: ContactProps) {
               <span className="eyebrow">Send a message</span>
               <p>Share a bit about what you have in mind. The more context, the better.</p>
             </div>
-            {publicSettings?.contactEnabled === false ? <p className="contact-unavailable" role="status">The contact form is temporarily unavailable. Please use one of the direct channels instead.</p> : <ContactForm />}
+            {publicSettings?.contactEnabled === false ? (
+              <p className="contact-unavailable" role="status">
+                {isStaticMode ? (
+                  <>The contact form needs the backend API, which isn&rsquo;t hosted right now. Please email me directly at <a href={`mailto:${PROFILE.email}`}>{PROFILE.email}</a> — I&rsquo;d love to talk.</>
+                ) : (
+                  "The contact form is temporarily unavailable. Please use one of the direct channels instead."
+                )}
+              </p>
+            ) : <ContactForm />}
           </div>
         </div>
 

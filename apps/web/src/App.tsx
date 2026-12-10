@@ -4,7 +4,7 @@ import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { DataProvider, useData } from "./lib/data";
 import { scrollBehavior } from "./lib/motion";
 import { unlock } from "./lib/achievements";
-import { api } from "./lib/api";
+import { api, isStaticMode } from "./lib/api";
 import { applyMeta } from "./lib/seo";
 import { PROFILE, SEO } from "./app/constants";
 
@@ -194,7 +194,10 @@ function Experience() {
     useMemo(
       () => ({
         onPalette: () => setPaletteOpen((o) => !o),
-        onPrivate: () => setPrivateOpen(true),
+        // Private admin access is unavailable without a backend; keep the
+        // shortcut a no-op in static deployments instead of opening a login
+        // form that can never authenticate.
+        onPrivate: () => { if (!isStaticMode) setPrivateOpen(true); },
       }),
       [],
     ),
@@ -223,7 +226,10 @@ function Experience() {
       { id: "recruiter", label: "Recruiter view", icon: "recruiter" as const, hint: "FAST", action: () => navigate("/recruiter"), keywords: "recruiter quick summary hr" },
       { id: "github", label: "Open GitHub", icon: "github" as const, hint: "EXT", action: () => window.open("https://github.com/harshpandeyz", "_blank", "noopener,noreferrer"), keywords: "github code repos" },
       { id: "linkedin", label: "Open LinkedIn", icon: "linkedin" as const, hint: "EXT", action: () => window.open("https://www.linkedin.com/in/harshpandeyz/", "_blank", "noopener,noreferrer"), keywords: "linkedin profile network" },
-      { id: "chat", label: "Ask Harsh", icon: "chat" as const, action: openChat, keywords: "ai chat assistant ask" },
+      // The AI assistant needs the backend chat API; it is hidden from the
+      // palette in static deployments (the launcher button is already gated
+      // by the chatEnabled flag from static data).
+      ...(!isStaticMode ? [{ id: "chat", label: "Ask Harsh", icon: "chat" as const, action: openChat, keywords: "ai chat assistant ask" }] : []),
       { id: "recruiter-home", label: "Return Home", icon: "home" as const, action: () => navigate("/"), keywords: "home top start hero" },
     ];
   }, [location.pathname, navigate, openResume, openChat]);
@@ -270,7 +276,8 @@ function Experience() {
 
       <ResumeViewer open={resumeOpen} onClose={() => setResumeOpen(false)} />
       {!recruiterMode && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />}
-      {!recruiterMode && <PrivateAccess open={privateOpen} onClose={() => setPrivateOpen(false)} />}
+      {/* Admin login requires the backend API; hidden in static deployments. */}
+      {!recruiterMode && !isStaticMode && <PrivateAccess open={privateOpen} onClose={() => setPrivateOpen(false)} />}
       {!recruiterMode && (
         <>
           {publicSettings?.chatEnabled !== false && !chatOpen && (
@@ -325,10 +332,29 @@ function PublicExperience() {
   return <DataProvider><Experience /></DataProvider>;
 }
 
-// The operational control center loads only on private routes.
+// The operational control center loads only on private routes. In static
+// deployments there is no API to administer, so /private/* renders a notice
+// instead of the login screen. The AdminApp implementation is untouched and
+// returns with the backend (rebuild with VITE_STATIC_MODE unset).
 const AdminApp = lazy(() => import("./features/admin/AdminApp"));
 
 function AdminRoute() {
+  if (isStaticMode) {
+    return (
+      <div style={{ minHeight: "70svh", display: "grid", placeItems: "center", textAlign: "center", padding: "48px 24px" }}>
+        <div style={{ maxWidth: 560 }}>
+          <p className="mono mono-dim" style={{ marginBottom: 12 }}>STATIC DEPLOYMENT</p>
+          <h1 style={{ marginBottom: 12 }}>Admin is unavailable right now</h1>
+          <p style={{ marginBottom: 24 }}>
+            This frontend-only deployment has no backend API, so the control center,
+            messages inbox and AI provider settings are disabled. They return
+            automatically when the backend is hosted again.
+          </p>
+          <a className="btn" href="/">Back to portfolio →</a>
+        </div>
+      </div>
+    );
+  }
   return (
     <Suspense
       fallback={
