@@ -1537,12 +1537,15 @@
 
 /* ── Reusable contact link card ── */
 .contact-channels { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; flex: 1 0 auto; }
-/* Exact equal-height cards on desktop (the stretched panel gives this flex
-   container a definite size, so a zero basis + even growth equalizes every
-   card). Mobile keeps content-based heights — see the ≤560px rules, which
-   keep every line to a single row so cards still match. */
+/* Near-equal-height cards on desktop: each card keeps its automatic (content)
+   basis so the panel's intrinsic height always fits the content, and leftover
+   space from the stretched panel is shared evenly. Shrink is disabled and the
+   content minimum is kept — cards must never compress below their content and
+   paint over each other (that collapse happens when the neighbouring panel is
+   shorter than the channel list, e.g. the static-deployment notice replacing
+   the full contact form). Mobile keeps content-based heights. */
 @media (min-width: 961px) {
-  .contact-channels > .clc { flex: 1 1 0; min-height: 0; }
+  .contact-channels > .clc { flex: 1 0 auto; }
 }
 
 .clc {

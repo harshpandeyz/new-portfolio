@@ -125,6 +125,8 @@ describe.runIf(isStaticMode)("static frontend deployment (VITE_STATIC_MODE=true)
     expect(
       screen.getByRole("link", { name: /send me an email/i }).getAttribute("href"),
     ).toBe("mailto:harshap17058@gmail.com");
+    // Disabled assistant surfaces leave no dead entry points behind.
+    expect(screen.queryByRole("button", { name: /ask harsh/i })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   }, 20000);
 });

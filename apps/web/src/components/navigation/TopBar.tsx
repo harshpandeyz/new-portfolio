@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { useDialogLifecycle } from "../../hooks/useDialogLifecycle";
 import { useReducedMotion } from "../../hooks/useReducedMotion";
+import { isStaticMode } from "../../lib/api";
 import { Button } from "../ui/Button";
 import { IconMenu, IconClose } from "../ui/icons";
 import { NAV_LINKS, type SectionId } from "./nav";
@@ -68,9 +69,13 @@ export function TopBar({ scrolled, onLogoClick, activeSection, onViewResume, onA
               {link.label}
             </a>
           ))}
-          <Button size="sm" variant="ghost" className="topbar-ask" onClick={onAskHarsh}>
-            Ask Harsh
-          </Button>
+          {/* The assistant needs the backend chat API; hidden in static
+              deployments where it could never open (see App palette gating). */}
+          {!isStaticMode && (
+            <Button size="sm" variant="ghost" className="topbar-ask" onClick={onAskHarsh}>
+              Ask Harsh
+            </Button>
+          )}
           <Button size="sm" className="topbar-resume" onClick={onViewResume}>
             Résumé
           </Button>
@@ -102,9 +107,11 @@ export function TopBar({ scrolled, onLogoClick, activeSection, onViewResume, onA
             <button className="nav-sheet-item" onClick={() => { setMobileOpen(false); onViewResume(); }}>
               View résumé
             </button>
-            <button className="nav-sheet-item" onClick={() => { setMobileOpen(false); onAskHarsh(); }}>
-              Ask Harsh
-            </button>
+            {!isStaticMode && (
+              <button className="nav-sheet-item" onClick={() => { setMobileOpen(false); onAskHarsh(); }}>
+                Ask Harsh
+              </button>
+            )}
           </nav>
           <span className="nav-sheet-command">Press <kbd>{isMac ? "⌘K" : "Ctrl+K"}</kbd> for more</span>
         </div>
