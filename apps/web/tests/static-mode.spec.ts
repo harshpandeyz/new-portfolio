@@ -11,10 +11,11 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import App from "../src/App";
+import { CredentialCard } from "../src/features/credentials/CredentialCard";
 import { ApiError, api, isStaticMode } from "../src/lib/api";
 import {
   staticCertificates,
@@ -28,7 +29,10 @@ import {
   staticTimeline,
 } from "../src/data/staticPortfolio";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 // Skipped in live mode (default `npm test`); runs only with VITE_STATIC_MODE=true.
 describe.runIf(isStaticMode)("static frontend deployment (VITE_STATIC_MODE=true)", () => {
@@ -69,8 +73,14 @@ describe.runIf(isStaticMode)("static frontend deployment (VITE_STATIC_MODE=true)
     expect(staticTimeline).toHaveLength(20);
     expect(staticProfile.resumeUrl).toBe("/files/HARSH-RESUME.pdf");
     expect(staticProfile.avatarUrl).toBe("/files/harsh-photo.jpeg");
-    // Certificate documents need the backend, so no broken file links ship.
-    for (const cert of staticCertificates) expect(cert.fileUrl).toBeNull();
+    // Every certificate points at its real source document (seed filename
+    // mapping, copied 1:1 into the static public dir) — no invented links,
+    // and no external credential URLs (the seed never sets credentialUrl).
+    for (const cert of staticCertificates) {
+      expect(cert.fileUrl).toMatch(/^\/certificates\/.+/);
+      expect(cert.credentialUrl).toBeNull();
+    }
+    expect(staticCertificates.filter((c) => c.category === "BACKEND").length).toBeGreaterThanOrEqual(3);
   });
 
   it("resolves project case pages from local data (cache-first, no fetch)", async () => {
@@ -129,4 +139,43 @@ describe.runIf(isStaticMode)("static frontend deployment (VITE_STATIC_MODE=true)
     expect(screen.queryByRole("button", { name: /ask harsh/i })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   }, 20000);
+
+  it("renders the credential archive route with all 42 records, no backend", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    window.scrollTo = (() => undefined) as unknown as typeof window.scrollTo;
+    render(createElement(MemoryRouter, { initialEntries: ["/credentials"] }, createElement(App)));
+    await waitFor(() => expect(screen.getByText(/42 credentials/i)).toBeTruthy(), { timeout: 8000 });
+    // Page 1 of 2 (pageSize 24), then page 2 holds the remaining 18.
+    expect(screen.getAllByText(/view details/i)).toHaveLength(24);
+    const next = screen.getByRole("button", { name: /next/i });
+    next.click();
+    await waitFor(() => expect(screen.getByText(/page 2 of 2/i)).toBeTruthy(), { timeout: 8000 });
+    expect(screen.getAllByText(/view details/i)).toHaveLength(18);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  }, 20000);
+
+  it("renders credential cards with real documents, and metadata when none", async () => {
+    const noop = () => undefined;
+    const pdf = staticCertificates.find((c) => c.fileUrl?.endsWith(".pdf"))!;
+    const { unmount } = render(createElement(CredentialCard, { certificate: pdf, index: 0, onOpen: noop }));
+    // Genuine document link (seed-confirmed source file, statically served).
+    const dl = screen.getByRole("link", { name: /^pdf$/i });
+    expect(dl.getAttribute("href")).toBe(pdf.fileUrl);
+    expect(screen.getByText(/pdf document/i)).toBeTruthy();
+    unmount();
+
+    const image = staticCertificates.find((c) => /\.(png|jpe?g|webp|avif|gif)$/i.test(c.fileUrl ?? ""))!;
+    const imageRender = render(createElement(CredentialCard, { certificate: image, index: 1, onOpen: noop }));
+    // Decorative thumbnail (empty alt): assert the real document URL on the node.
+    const thumb = imageRender.container.querySelector("img");
+    expect(thumb?.getAttribute("src")).toBe(image.fileUrl);
+    imageRender.unmount();
+
+    // A record without a document still shows title, issuer, date, category.
+    const orphan = { ...pdf, id: "static-cert-orphan", fileUrl: null };
+    render(createElement(CredentialCard, { certificate: orphan, index: 2, onOpen: noop }));
+    expect(screen.getByText(/details only/i)).toBeTruthy();
+    expect(screen.getByText(pdf.title)).toBeTruthy();
+    expect(screen.getByText(pdf.issuer)).toBeTruthy();
+  });
 });
