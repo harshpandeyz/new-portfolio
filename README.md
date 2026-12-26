@@ -1,4 +1,4 @@
-# Harsh Pandey | Software Engineer
+# Harsh Pandey
 
 > **I build software that holds up beyond the demo.**
 
